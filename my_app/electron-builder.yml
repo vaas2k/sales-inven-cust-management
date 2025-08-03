@@ -1,0 +1,12 @@
+appId: com.example.nextron
+productName: AA AGENCY
+copyright: Copyright © 2018 Synwave Solutions Limited
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - from: .
+    filter:
+      - package.json
+      - app
+publish: null
