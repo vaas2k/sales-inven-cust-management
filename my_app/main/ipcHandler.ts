@@ -28,8 +28,14 @@ export function setupIpcHandlers() {
 
   // for stock 
   ipcMain.handle('create-product', (_, data) => {
-    console.log(data)
-    return database.stock.insert(data);
+    // Persist the opening quantity separately; qty changes over time, while this
+    // value is the immutable first Item Activity entry for the product.
+    const product = {
+      ...data,
+      initialQty: data.initialQty ?? data.qty
+    };
+    console.log(product)
+    return database.stock.insert(product);
   });
   ipcMain.handle('get-stock-products', () => {
     return database.stock.find({});
@@ -1001,6 +1007,65 @@ export function setupIpcHandlers() {
     const { invoiceData, saleType, customerId, total, items } = payload;
 
     try {
+      // An invoice number is the identity of the form currently on screen.  When
+      // it has already been saved, undo its effects before applying the revision.
+      const existingInvoice = await database.invoices.findOne({
+        invoiceNumber: invoiceData.invoiceNumber
+      });
+
+      if (existingInvoice) {
+        // Do not silently overwrite an invoice which already has recorded payments.
+        // Those payments need the dedicated invoice-edit/payment workflow.
+        //@ts-ignore
+        if ((existingInvoice.amountPaid || 0) > 0) {
+          throw new Error('This invoice has payments and cannot be replaced. Use invoice history to edit it.');
+        }
+
+        // Validate the replacement against stock after the old sale is restored.
+        for (const item of items) {
+          const stockItem = await database.stock.findOne({ _id: item._id });
+          if (!stockItem) throw new Error(`Stock item ${item.name || item._id} no longer exists`);
+          //@ts-ignore
+          const previousQty = (existingInvoice.items || [])
+            .filter(oldItem => oldItem._id === item._id)
+            .reduce((sum, oldItem) => sum + (oldItem.qty || 0), 0);
+          //@ts-ignore
+          if ((stockItem.qty || 0) + previousQty < item.qty) {
+            throw new Error(`Insufficient stock for ${item.name}`);
+          }
+        }
+
+        // Restore inventory and the previous loan balance, then remove the old
+        // invoice and its generated statement before saving the revision.
+        //@ts-ignore
+        for (const item of existingInvoice.items || []) {
+          await database.stock.update({ _id: item._id }, { $inc: { qty: item.qty } });
+        }
+        //@ts-ignore
+        if (existingInvoice.saleType === 'loan' && existingInvoice.customerId) {
+          await database.customers.update(
+            //@ts-ignore
+            { _id: existingInvoice.customerId },
+            //@ts-ignore
+            { $inc: { balance: -(existingInvoice.total || 0) } }
+          );
+        }
+        await database.customers_payments.remove({
+          type: 'invoice',
+          invoiceNumber: invoiceData.invoiceNumber
+        }, { multi: true });
+        //@ts-ignore
+        await database.invoices.remove({ _id: existingInvoice._id }, {});
+      } else {
+        // A new sale must have enough stock before any records are written.
+        for (const item of items) {
+          const stockItem = await database.stock.findOne({ _id: item._id });
+          if (!stockItem) throw new Error(`Stock item ${item.name || item._id} no longer exists`);
+          //@ts-ignore
+          if ((stockItem.qty || 0) < item.qty) throw new Error(`Insufficient stock for ${item.name}`);
+        }
+      }
+
       // 1. Insert invoice
       const invoiceWithLoanDetails = {
         ...invoiceData,
@@ -1026,8 +1091,8 @@ export function setupIpcHandlers() {
           _id: item._id,
           name: item.name,
           qty: item.qty,
-          price: item.price,
-          amount: item.qty * item.price
+          price: item.rate,
+          amount: item.amount
         })),
         loadingCost: invoiceData.loadingCost || 0,
         previousBalance: invoiceData.customerPrevBalance || 0,

@@ -94,21 +94,43 @@ const ItemActivity = () => {
     useEffect(() => {
         if (transactionType === 'all') {
             const combined = [
+                // Products created after this change retain their opening quantity.
+                // Existing products without initialQty are left unchanged because
+                // their original stock cannot be reconstructed reliably.
+                ...(selectedItem?.initialQty !== undefined ? [{
+                    _id: `opening-${selectedItem._id}`,
+                    type: 'opening',
+                    transactionDate: new Date(selectedItem.createdAt),
+                    date: selectedItem.createdAt,
+                    initialQty: selectedItem.initialQty,
+                    quantityChange: Number(selectedItem.initialQty),
+                    customerName: 'Opening stock'
+                }] : []),
                 ...filteredSales.map(sale => ({
                     ...sale,
                     type: 'sale',
-                    transactionDate: new Date(sale.date)
+                    transactionDate: new Date(sale.date),
+                    quantityChange: -Number(sale.items.find(i => i._id === selectedItem?._id)?.qty || 0)
                 })),
                 ...filteredPurchases.map(purchase => ({
                     ...purchase,
                     type: 'purchase',
-                    transactionDate: new Date(purchase.date)
+                    transactionDate: new Date(purchase.date),
+                    quantityChange: Number(purchase.items.find(i => i._id === selectedItem?._id)?.quantity || 0)
                 }))
-            ].sort((a, b) => a.transactionDate - b.transactionDate); // Newest first
+            ].sort((a, b) => a.transactionDate - b.transactionDate);
 
-            setCombinedTransactions(combined);
+            // Running stock makes the effect of every sale and purchase explicit.
+            let runningQty = 0;
+            const withBalances = combined.map(transaction => {
+                const quantityBefore = runningQty;
+                runningQty += transaction.quantityChange;
+                return { ...transaction, quantityBefore, quantityAfter: runningQty };
+            });
+
+            setCombinedTransactions(withBalances);
         }
-    }, [filteredSales, filteredPurchases, transactionType]);
+    }, [filteredSales, filteredPurchases, transactionType, selectedItem]);
 
     // Apply filters to sales data
     useEffect(() => {
@@ -1090,15 +1112,18 @@ const CombinedTransactionsTable = ({ transactions, selectedItem }) => {
                     <TableHeader>Ref #</TableHeader>
                     <TableHeader>Date</TableHeader>
                     <TableHeader>Party</TableHeader>
-                    <TableHeader>Qty</TableHeader>
+                    <TableHeader>Before</TableHeader>
+                    <TableHeader>Change</TableHeader>
+                    <TableHeader>After</TableHeader>
                     <TableHeader>Details</TableHeader>
                 </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
                 {transactions.length > 0 ? (
                     transactions.map(transaction => {
-                        const item = transaction.items.find(i => i._id === selectedItem?._id);
+                        const item = transaction.items?.find(i => i._id === selectedItem?._id);
                         const isPurchase = transaction.type === 'purchase';
+                        const isOpening = transaction.type === 'opening';
 
                         return (
                             <tr key={`${transaction.type}-${transaction._id}`} className="hover:bg-gray-50">
@@ -1107,12 +1132,12 @@ const CombinedTransactionsTable = ({ transactions, selectedItem }) => {
                                         ? 'bg-purple-100 text-purple-800'
                                         : 'bg-blue-100 text-blue-800'
                                         }`}>
-                                        {isPurchase ? 'Purchase' : 'Sale'}
+                                    {isOpening ? 'Initial Stock' : isPurchase ? 'Purchase' : 'Sale'}
                                     </span>
                                 </TableCell>
                                 <TableCell>
                                     <span className="font-medium text-indigo-600">
-                                        {isPurchase ? transaction.invoiceNo : `#${transaction.invoiceNumber}`}
+                                        {isOpening ? '-' : isPurchase ? transaction.invoiceNo : `#${transaction.invoiceNumber}`}
                                     </span>
                                 </TableCell>
                                 <TableCell>
@@ -1123,13 +1148,17 @@ const CombinedTransactionsTable = ({ transactions, selectedItem }) => {
                                     })}
                                 </TableCell>
                                 <TableCell className="max-w-xs truncate">
-                                    {isPurchase ? transaction.purchaserName : transaction.customerName}
+                                    {isOpening ? 'Opening stock' : isPurchase ? transaction.purchaserName : transaction.customerName}
                                 </TableCell>
                                 <TableCell>
-                                    {isPurchase ? item?.quantity || '-' : item?.qty || '-'}
-                                </TableCell>    
+                                    {transaction.quantityBefore}
+                                </TableCell>
+                                <TableCell className={transaction.quantityChange >= 0 ? 'text-green-700 font-medium' : 'text-red-700 font-medium'}>
+                                    {transaction.quantityChange > 0 ? '+' : ''}{transaction.quantityChange}
+                                </TableCell>
+                                <TableCell>{transaction.quantityAfter}</TableCell>
                                 <TableCell className="max-w-xs truncate">
-                                    {isPurchase
+                                    {isOpening ? 'Product added to inventory' : isPurchase
                                         ? transaction.remarks || '-'
                                         : (
                                             <span className={`px-2 py-1 inline-flex text-xs leading-4 font-medium rounded-full ${transaction.saleType === 'cash'

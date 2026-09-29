@@ -45,7 +45,7 @@ const AddProduct = () => {
         std: +form.std
       });
 
-      await window.ipc.invoke('create-product', parsed);
+      await window.ipc.invoke('create-product', { ...parsed, initialQty: parsed.qty });
       setForm({ name: '', width: '', height: '', gm: '', company: '', type: 'paper', qty: '', std: '' });
       fetchProducts();
       setErrors({});

@@ -38,6 +38,8 @@ export default function Sales() {
   const [date, setDate] = useState(null);
   const [activeField, setActiveField] = useState('saleType'); // Track active field for keyboard nav
   const [focusedItemIndex, setFocusedItemIndex] = useState(-1); // Track focused item in table
+  // A saved invoice remains on screen so it can be corrected and printed again.
+  const [isInvoiceSaved, setIsInvoiceSaved] = useState(false);
 
   // Refs for focus management
   const saleTypeRef = useRef(null);
@@ -226,10 +228,12 @@ export default function Sales() {
 
       await window.ipc.invoke('show-notification', {
         title: 'Success',
-        body: `Invoice Saved successfully!`
+        body: isInvoiceSaved ? 'Invoice updated successfully!' : 'Invoice saved successfully!'
       });
 
-      resetForm();
+      // Keep the form and invoice number intact. A later Generate & Print replaces
+      // this saved invoice with the corrected values.
+      setIsInvoiceSaved(true);
     } catch (err) {
       console.error(err);
       alert(`Error saving invoice: ` + err.message);
@@ -248,6 +252,7 @@ export default function Sales() {
     setLoadingPcs(null);
     setLoadingRate(null);
     setFocusedItemIndex(-1);
+    setIsInvoiceSaved(false);
 
     const fetchInvoiceNumber = async () => {
       try {
@@ -918,6 +923,16 @@ export default function Sales() {
               </svg>
               Generate & Print
             </button>
+
+            {isInvoiceSaved && (
+              <button
+                onClick={resetForm}
+                className="bg-gray-700 hover:bg-gray-800 text-white px-6 py-3 rounded-lg flex items-center gap-2 transition-colors shadow-sm"
+                type="button"
+              >
+                Next Invoice
+              </button>
+            )}
 
           </div>
         </main>

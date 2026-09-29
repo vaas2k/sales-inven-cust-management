@@ -51,7 +51,9 @@ const AddProduct = () => {
         std: +form.std
       });
 
-      await window.ipc.invoke('create-product', parsed);
+      // Keep the original quantity so Item Activity can show this as the
+      // product's opening-stock transaction even after stock later changes.
+      await window.ipc.invoke('create-product', { ...parsed, initialQty: parsed.qty });
       await window.ipc.invoke('show-notification', {
         title: 'Success',
         body: 'Product added successfully!'

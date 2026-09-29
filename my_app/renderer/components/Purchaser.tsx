@@ -10,6 +10,8 @@ const Purchaser = () => {
     const [transactionSearchTerm, setTransactionSearchTerm] = useState('');
     const [selectedTransaction, setSelectedTransaction] = useState(null);
     const [isEditing, setIsEditing] = useState(false);
+    // A successful save stays editable until the user explicitly starts the next purchase.
+    const [isCurrentEntrySaved, setIsCurrentEntrySaved] = useState(false);
 
     // Selection states
     const [selectedItem, setSelectedItem] = useState(null);
@@ -229,21 +231,7 @@ const Purchaser = () => {
             if (isEditing && newEntry._id) {
                 // Use the new update function for edits
                 await updateLedgerEntry(newEntry);
-
-                // Reset form after successful update
-                const nextInvoiceNo = await window.ipc.invoke('get-next-ledger-invoice-number');
-                setNewEntry({
-                    purchaserName: '',
-                    date: new Date().toISOString().split('T')[0],
-                    invoiceNo: nextInvoiceNo.toString(),
-                    items: [],
-                    totalAmount: 0,
-                    amountPaid: 0,
-                    remainingBalance: 0,
-                    remarks: ''
-                });
-                setSelectedSupplier(null);
-                setIsEditing(false);
+                setIsCurrentEntrySaved(true);
             } else {
                 // Handle new entry creation (existing code)
                 const entryToSubmit = {
@@ -258,19 +246,11 @@ const Purchaser = () => {
                 const newDoc = await window.ipc.invoke('add-ledger-entry', entryToSubmit);
                 setLedgerEntries(prev => [...prev, newDoc]);
 
-                // Reset form
-                const nextInvoiceNo = await window.ipc.invoke('get-next-ledger-invoice-number');
-                setNewEntry({
-                    purchaserName: '',
-                    date: new Date().toISOString().split('T')[0],
-                    invoiceNo: nextInvoiceNo.toString(),
-                    items: [],
-                    totalAmount: 0,
-                    amountPaid: 0,
-                    remainingBalance: 0,
-                    remarks: ''
-                });
-                setSelectedSupplier(null);
+                // Preserve the saved entry. Subsequent saves update this _id
+                // rather than creating another purchase for the same invoice.
+                setNewEntry(prev => ({ ...prev, _id: newDoc._id }));
+                setIsEditing(true);
+                setIsCurrentEntrySaved(true);
 
                 await window.ipc.invoke('show-notification', {
                     title: 'Success',
@@ -324,6 +304,7 @@ const Purchaser = () => {
         });
         setSelectedSupplier(null);
         setIsEditing(false);
+        setIsCurrentEntrySaved(false);
     };
 
     // In your Purchaser component, modify the delete function:
@@ -492,6 +473,7 @@ const Purchaser = () => {
             supplierId: entry.supplierId
         });
         setIsEditing(true);
+        setIsCurrentEntrySaved(true);
         setShowAllTransactionsModal(false);
     };
 
@@ -733,7 +715,16 @@ const Purchaser = () => {
                     </div>
 
                     {/* Submit Button */}
-                    <div className="flex justify-end">
+                    <div className="flex justify-end gap-3">
+                        {isCurrentEntrySaved && (
+                            <button
+                                onClick={resetForm}
+                                disabled={loading}
+                                className="px-6 py-2 rounded-md bg-gray-700 text-white hover:bg-gray-800 disabled:bg-gray-400"
+                            >
+                                Next Purchase
+                            </button>
+                        )}
                         <button
                             onClick={submitLedgerEntry}
                             disabled={loading || !selectedSupplier || newEntry.items.length === 0}
